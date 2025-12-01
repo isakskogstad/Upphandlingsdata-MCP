@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 /**
- * Upphandlingsmyndigheten MCP Server
+ * Swedish Public Procurement MCP Server
  *
- * Provides access to Swedish National Agency for Public Procurement open data APIs:
- * - Website search (articles, guides, news)
- * - Question Portal (Q&A about procurement)
- * - LOV/Freedom of Choice systems
- * - Sustainability criteria for procurement
+ * Provides access to Swedish procurement data from multiple sources:
+ * - Upphandlingsmyndigheten: Website search, Q&A, LOV, Criteria
+ * - TED (EU Tenders): Swedish EU-level procurement notices
  *
  * Supports both stdio (local) and HTTP (remote) transports.
  */
@@ -30,10 +28,11 @@ import {
   searchCriteria,
   getCriteriaCategories,
   getAPIOverview,
+  searchTED,
 } from './handlers.js';
 
 const SERVER_NAME = 'upphandlingsmyndigheten-mcp';
-const SERVER_VERSION = '1.0.0';
+const SERVER_VERSION = '1.1.0';
 
 function createServer() {
   const server = new Server(
@@ -188,6 +187,35 @@ function createServer() {
             readOnlyHint: true,
           },
         },
+        {
+          name: 'uhm_search_ted',
+          description: 'Search TED (EU Tenders Electronic Daily) for Swedish procurement notices. Automatically filtered to Sweden only.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: {
+                type: 'string',
+                description: 'Additional search query using TED expert search syntax (optional). Swedish filter is automatic.',
+              },
+              limit: {
+                type: 'integer',
+                description: 'Number of results (default: 20, max: 100)',
+                default: 20,
+              },
+              scope: {
+                type: 'string',
+                enum: ['ACTIVE', 'ARCHIVE', 'ALL'],
+                description: 'Search scope: ACTIVE (current), ARCHIVE (historical), ALL (both). Default: ACTIVE',
+                default: 'ACTIVE',
+              },
+            },
+          },
+          annotations: {
+            title: 'Search TED (Swedish)',
+            readOnlyHint: true,
+            openWorldHint: true,
+          },
+        },
       ],
     };
   });
@@ -237,6 +265,14 @@ function createServer() {
 
         case 'uhm_get_criteria_categories':
           result = await getCriteriaCategories();
+          break;
+
+        case 'uhm_search_ted':
+          result = await searchTED({
+            query: (args as any).query,
+            limit: (args as any).limit,
+            scope: (args as any).scope,
+          });
           break;
 
         default:
@@ -506,6 +542,18 @@ function getToolsList() {
         description: 'Get all available criteria categories',
         inputSchema: { type: 'object', properties: {} },
       },
+      {
+        name: 'uhm_search_ted',
+        description: 'Search TED (EU Tenders) for Swedish procurement notices. Automatically filtered to Sweden.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Additional search query (optional)' },
+            limit: { type: 'integer', description: 'Number of results (default: 20)', default: 20 },
+            scope: { type: 'string', enum: ['ACTIVE', 'ARCHIVE', 'ALL'], description: 'Search scope', default: 'ACTIVE' },
+          },
+        },
+      },
     ],
   };
 }
@@ -533,6 +581,9 @@ async function handleToolCall(name: string, args: any) {
     case 'uhm_get_criteria_categories':
       result = await getCriteriaCategories();
       break;
+    case 'uhm_search_ted':
+      result = await searchTED({ query: args.query, limit: args.limit, scope: args.scope });
+      break;
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
@@ -556,7 +607,7 @@ async function startHTTPServer() {
     res.json({
       name: SERVER_NAME,
       version: SERVER_VERSION,
-      description: 'MCP server for Swedish National Agency for Public Procurement (Upphandlingsmyndigheten) open data APIs',
+      description: 'Swedish Public Procurement MCP - Upphandlingsmyndigheten APIs + TED EU Tenders (Swedish only)',
       endpoints: {
         mcp: 'POST /mcp',
         health: 'GET /health',
@@ -568,6 +619,7 @@ async function startHTTPServer() {
         'uhm_search_lov',
         'uhm_search_criteria',
         'uhm_get_criteria_categories',
+        'uhm_search_ted',
       ],
     });
   });

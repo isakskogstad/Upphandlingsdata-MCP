@@ -147,3 +147,45 @@ export interface CriteriaFilterResponse {
   noItemsText: string;
   categories: CriteriaCategory[];
 }
+
+// ============================================================================
+// TED (Tenders Electronic Daily) Types - Swedish procurement only
+// ============================================================================
+
+// TED notice from search results
+export interface TEDNotice {
+  ND: string;
+  'publication-number': string;
+  'publication-date'?: string;
+  'notice-title'?: Record<string, string[]>;
+  'buyer-name'?: Record<string, string[]>;
+  'notice-type'?: string[];
+  'contract-nature'?: string[];
+  'procedure-type'?: string[];
+  'estimated-value'?: number;
+  'deadline'?: string;
+  'place-of-performance'?: string[];
+  CY?: string[];
+  links?: {
+    xml?: Record<string, string>;
+    pdf?: Record<string, string>;
+    html?: Record<string, string>;
+  };
+}
+
+// TED search response
+export interface TEDSearchResponse {
+  notices: TEDNotice[];
+  totalNoticeCount?: number;
+  iterationNextToken?: string;
+}
+
+// TED search parameters
+export interface TEDSearchParams {
+  query?: string;
+  limit?: number;
+  page?: number;
+  scope?: 'ACTIVE' | 'ARCHIVE' | 'ALL';
+  sortField?: string;
+  sortOrder?: 'ASC' | 'DESC';
+}
