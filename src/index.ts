@@ -6,11 +6,11 @@
  * - Upphandlingsmyndigheten: Website search, Q&A, LOV, Criteria
  * - TED (EU Tenders): Swedish EU-level procurement notices
  *
- * Supports both stdio (local) and HTTP (remote) transports.
+ * Runs over stdio (local MCP client integration).
  */
 
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -19,8 +19,8 @@ import {
   ListPromptsRequestSchema,
   GetPromptRequestSchema,
   CallToolResult,
-} from '@modelcontextprotocol/sdk/types.js';
-import express from 'express';
+} from "@modelcontextprotocol/sdk/types.js";
+import express from "express";
 
 import {
   searchWebsite,
@@ -32,17 +32,17 @@ import {
   searchTED,
   ValidationError,
   APIError,
-} from './handlers.js';
+} from "./handlers.js";
 
 // ============================================================================
 // CONSTANTS
 // ============================================================================
 
-const SERVER_NAME = 'upphandlingsmyndigheten-mcp';
-const SERVER_VERSION = '1.2.0';
+const SERVER_NAME = "upphandlingsmyndigheten-mcp";
+const SERVER_VERSION = "1.2.0";
 
 /** Maximum request body size in bytes (10KB) */
-const MAX_REQUEST_SIZE = '10kb';
+const MAX_REQUEST_SIZE = "10kb";
 
 // ============================================================================
 // TOOL ARGUMENT TYPES
@@ -69,16 +69,22 @@ interface LOVSearchArgs {
 interface CriteriaSearchArgs {
   query: string;
   pageSize?: number;
-  type?: 'Kriterium' | 'Kriteriegrupp' | 'Produktgrupp';
+  type?: "Kriterium" | "Kriteriegrupp" | "Produktgrupp";
 }
 
 interface TEDSearchArgs {
   query?: string;
   limit?: number;
-  scope?: 'ACTIVE' | 'ARCHIVE' | 'ALL';
+  scope?: "ACTIVE" | "ARCHIVE" | "ALL";
 }
 
-type ToolArgs = WebsiteSearchArgs | QuestionSearchArgs | LOVSearchArgs | CriteriaSearchArgs | TEDSearchArgs | Record<string, never>;
+type ToolArgs =
+  | WebsiteSearchArgs
+  | QuestionSearchArgs
+  | LOVSearchArgs
+  | CriteriaSearchArgs
+  | TEDSearchArgs
+  | Record<string, never>;
 
 // ============================================================================
 // SHARED TOOL DEFINITIONS (DRY - used by both stdio and HTTP)
@@ -86,166 +92,180 @@ type ToolArgs = WebsiteSearchArgs | QuestionSearchArgs | LOVSearchArgs | Criteri
 
 const TOOLS_SCHEMA = [
   {
-    name: 'uhm_overview',
-    description: 'Get an overview of all available Upphandlingsmyndigheten APIs and example queries',
+    name: "uhm_overview",
+    description:
+      "Get an overview of all available Upphandlingsmyndigheten APIs and example queries",
     inputSchema: {
-      type: 'object' as const,
+      type: "object" as const,
       properties: {},
     },
     annotations: {
-      title: 'API Overview',
+      title: "API Overview",
       readOnlyHint: true,
     },
   },
   {
-    name: 'uhm_search_website',
-    description: 'Search all content on upphandlingsmyndigheten.se - articles, guides, news about public procurement in Sweden',
+    name: "uhm_search_website",
+    description:
+      "Search all content on upphandlingsmyndigheten.se - articles, guides, news about public procurement in Sweden",
     inputSchema: {
-      type: 'object' as const,
+      type: "object" as const,
       properties: {
         query: {
-          type: 'string',
-          description: 'Search query (Swedish recommended, e.g., "direktupphandling", "ramavtal", "LOU")',
+          type: "string",
+          description:
+            'Search query (Swedish recommended, e.g., "direktupphandling", "ramavtal", "LOU")',
         },
         pageSize: {
-          type: 'integer',
-          description: 'Number of results to return (default: 20, max: 100)',
+          type: "integer",
+          description: "Number of results to return (default: 20, max: 100)",
           default: 20,
         },
         page: {
-          type: 'integer',
-          description: 'Page number for pagination (default: 1)',
+          type: "integer",
+          description: "Page number for pagination (default: 1)",
           default: 1,
         },
       },
-      required: ['query'],
+      required: ["query"],
     },
     annotations: {
-      title: 'Search Website',
+      title: "Search Website",
       readOnlyHint: true,
       openWorldHint: true,
     },
   },
   {
-    name: 'uhm_search_questions',
-    description: 'Search the Question Portal (Frågeportalen) - Q&A about public procurement answered by experts',
+    name: "uhm_search_questions",
+    description:
+      "Search the Question Portal (Frågeportalen) - Q&A about public procurement answered by experts",
     inputSchema: {
-      type: 'object' as const,
+      type: "object" as const,
       properties: {
         query: {
-          type: 'string',
-          description: 'Search query (Swedish, e.g., "överprövning", "uteslutning", "upphandling")',
+          type: "string",
+          description:
+            'Search query (Swedish, e.g., "överprövning", "uteslutning", "upphandling")',
         },
         pageSize: {
-          type: 'integer',
-          description: 'Number of results to return (default: 20)',
+          type: "integer",
+          description: "Number of results to return (default: 20)",
           default: 20,
         },
         page: {
-          type: 'integer',
-          description: 'Page number for pagination (default: 1)',
+          type: "integer",
+          description: "Page number for pagination (default: 1)",
           default: 1,
         },
       },
-      required: ['query'],
+      required: ["query"],
     },
     annotations: {
-      title: 'Search Questions',
+      title: "Search Questions",
       readOnlyHint: true,
     },
   },
   {
-    name: 'uhm_search_lov',
-    description: 'Search LOV (Freedom of Choice / Valfrihetssystem) announcements - find service opportunities in Swedish municipalities',
+    name: "uhm_search_lov",
+    description:
+      "Search LOV (Freedom of Choice / Valfrihetssystem) announcements - find service opportunities in Swedish municipalities",
     inputSchema: {
-      type: 'object' as const,
+      type: "object" as const,
       properties: {
         query: {
-          type: 'string',
-          description: 'Search query (Swedish, e.g., "hemtjänst", "äldreboende", "daglig verksamhet")',
+          type: "string",
+          description:
+            'Search query (Swedish, e.g., "hemtjänst", "äldreboende", "daglig verksamhet")',
         },
         pageSize: {
-          type: 'integer',
-          description: 'Number of results to return (default: 20)',
+          type: "integer",
+          description: "Number of results to return (default: 20)",
           default: 20,
         },
         region: {
-          type: 'string',
-          description: 'Filter by region/municipality name (optional)',
+          type: "string",
+          description: "Filter by region/municipality name (optional)",
         },
       },
-      required: ['query'],
+      required: ["query"],
     },
     annotations: {
-      title: 'Search LOV Systems',
+      title: "Search LOV Systems",
       readOnlyHint: true,
     },
   },
   {
-    name: 'uhm_search_criteria',
-    description: 'Search sustainability criteria for public procurement - environmental and social requirements for products/services',
+    name: "uhm_search_criteria",
+    description:
+      "Search sustainability criteria for public procurement - environmental and social requirements for products/services",
     inputSchema: {
-      type: 'object' as const,
+      type: "object" as const,
       properties: {
         query: {
-          type: 'string',
-          description: 'Search query (Swedish, e.g., "miljö", "fordon", "livsmedel", "städ")',
+          type: "string",
+          description:
+            'Search query (Swedish, e.g., "miljö", "fordon", "livsmedel", "städ")',
         },
         pageSize: {
-          type: 'integer',
-          description: 'Number of results to return (default: 20)',
+          type: "integer",
+          description: "Number of results to return (default: 20)",
           default: 20,
         },
         type: {
-          type: 'string',
-          enum: ['Kriterium', 'Kriteriegrupp', 'Produktgrupp'],
-          description: 'Filter by type: Kriterium (individual criteria), Kriteriegrupp (criteria group), Produktgrupp (product group)',
+          type: "string",
+          enum: ["Kriterium", "Kriteriegrupp", "Produktgrupp"],
+          description:
+            "Filter by type: Kriterium (individual criteria), Kriteriegrupp (criteria group), Produktgrupp (product group)",
         },
       },
-      required: ['query'],
+      required: ["query"],
     },
     annotations: {
-      title: 'Search Criteria',
+      title: "Search Criteria",
       readOnlyHint: true,
     },
   },
   {
-    name: 'uhm_get_criteria_categories',
-    description: 'Get all available criteria categories - lists product/service areas with sustainability criteria counts',
+    name: "uhm_get_criteria_categories",
+    description:
+      "Get all available criteria categories - lists product/service areas with sustainability criteria counts",
     inputSchema: {
-      type: 'object' as const,
+      type: "object" as const,
       properties: {},
     },
     annotations: {
-      title: 'List Criteria Categories',
+      title: "List Criteria Categories",
       readOnlyHint: true,
     },
   },
   {
-    name: 'uhm_search_ted',
-    description: 'Search TED (EU Tenders Electronic Daily) for Swedish procurement notices. Automatically filtered to Sweden only.',
+    name: "uhm_search_ted",
+    description:
+      "Search TED (EU Tenders Electronic Daily) for Swedish procurement notices. Automatically filtered to Sweden only.",
     inputSchema: {
-      type: 'object' as const,
+      type: "object" as const,
       properties: {
         query: {
-          type: 'string',
-          description: 'Search query - freetext or TED expert syntax (optional). Swedish filter is automatic.',
+          type: "string",
+          description:
+            "Search query - freetext or TED expert syntax (optional). Swedish filter is automatic.",
         },
         limit: {
-          type: 'integer',
-          description: 'Number of results (default: 20, max: 100)',
+          type: "integer",
+          description: "Number of results (default: 20, max: 100)",
           default: 20,
         },
         scope: {
-          type: 'string',
-          enum: ['ACTIVE', 'ARCHIVE', 'ALL'],
-          description: 'Search scope: ACTIVE (current), ARCHIVE (historical), ALL (both). Default: ACTIVE',
-          default: 'ACTIVE',
+          type: "string",
+          enum: ["ACTIVE", "ARCHIVE", "ALL"],
+          description:
+            "Search scope: ACTIVE (current), ARCHIVE (historical), ALL (both). Default: ACTIVE",
+          default: "ACTIVE",
         },
       },
     },
     annotations: {
-      title: 'Search TED (Swedish)',
+      title: "Search TED (Swedish)",
       readOnlyHint: true,
       openWorldHint: true,
     },
@@ -259,16 +279,19 @@ const TOOLS_SCHEMA = [
 /**
  * Execute a tool call and return the result
  */
-async function executeToolCall(name: string, args: ToolArgs): Promise<CallToolResult> {
+async function executeToolCall(
+  name: string,
+  args: ToolArgs,
+): Promise<CallToolResult> {
   try {
     let result: unknown;
 
     switch (name) {
-      case 'uhm_overview':
+      case "uhm_overview":
         result = await getAPIOverview();
         break;
 
-      case 'uhm_search_website': {
+      case "uhm_search_website": {
         const typedArgs = args as WebsiteSearchArgs;
         result = await searchWebsite({
           query: typedArgs.query,
@@ -278,7 +301,7 @@ async function executeToolCall(name: string, args: ToolArgs): Promise<CallToolRe
         break;
       }
 
-      case 'uhm_search_questions': {
+      case "uhm_search_questions": {
         const typedArgs = args as QuestionSearchArgs;
         result = await searchQuestions({
           query: typedArgs.query,
@@ -288,7 +311,7 @@ async function executeToolCall(name: string, args: ToolArgs): Promise<CallToolRe
         break;
       }
 
-      case 'uhm_search_lov': {
+      case "uhm_search_lov": {
         const typedArgs = args as LOVSearchArgs;
         result = await searchLOV({
           query: typedArgs.query,
@@ -298,7 +321,7 @@ async function executeToolCall(name: string, args: ToolArgs): Promise<CallToolRe
         break;
       }
 
-      case 'uhm_search_criteria': {
+      case "uhm_search_criteria": {
         const typedArgs = args as CriteriaSearchArgs;
         result = await searchCriteria({
           query: typedArgs.query,
@@ -308,11 +331,11 @@ async function executeToolCall(name: string, args: ToolArgs): Promise<CallToolRe
         break;
       }
 
-      case 'uhm_get_criteria_categories':
+      case "uhm_get_criteria_categories":
         result = await getCriteriaCategories();
         break;
 
-      case 'uhm_search_ted': {
+      case "uhm_search_ted": {
         const typedArgs = args as TEDSearchArgs;
         result = await searchTED({
           query: typedArgs.query,
@@ -327,28 +350,28 @@ async function executeToolCall(name: string, args: ToolArgs): Promise<CallToolRe
     }
 
     return {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
     };
   } catch (error) {
     // Determine error type and message
     let errorMessage: string;
-    let errorType = 'Error';
+    let errorType = "Error";
 
     if (error instanceof ValidationError) {
-      errorType = 'ValidationError';
+      errorType = "ValidationError";
       errorMessage = error.message;
     } else if (error instanceof APIError) {
-      errorType = 'APIError';
+      errorType = "APIError";
       // Sanitize API error messages (remove sensitive URLs)
-      errorMessage = error.message.replace(/https?:\/\/[^\s]+/g, '[API_URL]');
+      errorMessage = error.message.replace(/https?:\/\/[^\s]+/g, "[API_URL]");
     } else if (error instanceof Error) {
       errorMessage = error.message;
     } else {
-      errorMessage = 'An unexpected error occurred';
+      errorMessage = "An unexpected error occurred";
     }
 
     return {
-      content: [{ type: 'text', text: `${errorType}: ${errorMessage}` }],
+      content: [{ type: "text", text: `${errorType}: ${errorMessage}` }],
       isError: true,
     };
   }
@@ -370,7 +393,7 @@ function createServer() {
         resources: {},
         prompts: {},
       },
-    }
+    },
   );
 
   // Tools handler
@@ -388,16 +411,17 @@ function createServer() {
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: [
       {
-        uri: 'uhm://overview',
-        name: 'Upphandlingsmyndigheten API Overview',
-        description: 'Overview of all available APIs and their capabilities',
-        mimeType: 'application/json',
+        uri: "uhm://overview",
+        name: "Upphandlingsmyndigheten API Overview",
+        description: "Overview of all available APIs and their capabilities",
+        mimeType: "application/json",
       },
       {
-        uri: 'uhm://criteria/categories',
-        name: 'Criteria Categories',
-        description: 'All product/service categories with sustainability criteria',
-        mimeType: 'application/json',
+        uri: "uhm://criteria/categories",
+        name: "Criteria Categories",
+        description:
+          "All product/service categories with sustainability criteria",
+        mimeType: "application/json",
       },
     ],
   }));
@@ -408,10 +432,10 @@ function createServer() {
     let content: unknown;
 
     switch (uri) {
-      case 'uhm://overview':
+      case "uhm://overview":
         content = await getAPIOverview();
         break;
-      case 'uhm://criteria/categories':
+      case "uhm://criteria/categories":
         content = await getCriteriaCategories();
         break;
       default:
@@ -422,7 +446,7 @@ function createServer() {
       contents: [
         {
           uri,
-          mimeType: 'application/json',
+          mimeType: "application/json",
           text: JSON.stringify(content, null, 2),
         },
       ],
@@ -433,39 +457,43 @@ function createServer() {
   server.setRequestHandler(ListPromptsRequestSchema, async () => ({
     prompts: [
       {
-        name: 'explore_procurement',
-        description: 'Explore Swedish public procurement information',
+        name: "explore_procurement",
+        description: "Explore Swedish public procurement information",
         arguments: [
           {
-            name: 'topic',
-            description: 'Topic to explore (e.g., "direktupphandling", "LOU", "överprövning")',
+            name: "topic",
+            description:
+              'Topic to explore (e.g., "direktupphandling", "LOU", "överprövning")',
             required: false,
           },
         ],
       },
       {
-        name: 'find_lov_opportunities',
-        description: 'Find business opportunities in Swedish Freedom of Choice systems',
+        name: "find_lov_opportunities",
+        description:
+          "Find business opportunities in Swedish Freedom of Choice systems",
         arguments: [
           {
-            name: 'service_type',
-            description: 'Type of service (e.g., "hemtjänst", "daglig verksamhet")',
+            name: "service_type",
+            description:
+              'Type of service (e.g., "hemtjänst", "daglig verksamhet")',
             required: true,
           },
           {
-            name: 'region',
-            description: 'Region or municipality (optional)',
+            name: "region",
+            description: "Region or municipality (optional)",
             required: false,
           },
         ],
       },
       {
-        name: 'sustainability_criteria',
-        description: 'Find sustainability criteria for a procurement category',
+        name: "sustainability_criteria",
+        description: "Find sustainability criteria for a procurement category",
         arguments: [
           {
-            name: 'category',
-            description: 'Product/service category (e.g., "fordon", "livsmedel", "IT")',
+            name: "category",
+            description:
+              'Product/service category (e.g., "fordon", "livsmedel", "IT")',
             required: true,
           },
         ],
@@ -477,14 +505,14 @@ function createServer() {
     const { name, arguments: args } = request.params;
 
     switch (name) {
-      case 'explore_procurement':
+      case "explore_procurement":
         return {
           messages: [
             {
-              role: 'user',
+              role: "user",
               content: {
-                type: 'text',
-                text: `Help me understand Swedish public procurement${args?.topic ? ` focusing on: ${args.topic}` : ''}.
+                type: "text",
+                text: `Help me understand Swedish public procurement${args?.topic ? ` focusing on: ${args.topic}` : ""}.
 
 Use the Upphandlingsmyndigheten tools to:
 1. Search the website for relevant articles and guides
@@ -497,14 +525,14 @@ Start by using uhm_search_website and uhm_search_questions with relevant queries
           ],
         };
 
-      case 'find_lov_opportunities':
+      case "find_lov_opportunities":
         return {
           messages: [
             {
-              role: 'user',
+              role: "user",
               content: {
-                type: 'text',
-                text: `Find business opportunities in Swedish Freedom of Choice (LOV) systems for: ${args?.service_type || 'hemtjänst'}${args?.region ? ` in ${args.region}` : ''}.
+                type: "text",
+                text: `Find business opportunities in Swedish Freedom of Choice (LOV) systems for: ${args?.service_type || "hemtjänst"}${args?.region ? ` in ${args.region}` : ""}.
 
 Use the uhm_search_lov tool to find active announcements. For each opportunity, provide:
 - Municipality name
@@ -516,21 +544,21 @@ Use the uhm_search_lov tool to find active announcements. For each opportunity, 
           ],
         };
 
-      case 'sustainability_criteria':
+      case "sustainability_criteria":
         return {
           messages: [
             {
-              role: 'user',
+              role: "user",
               content: {
-                type: 'text',
-                text: `Find sustainability criteria for procurement of: ${args?.category || 'products'}
+                type: "text",
+                text: `Find sustainability criteria for procurement of: ${args?.category || "products"}
 
 Use the uhm_search_criteria and uhm_get_criteria_categories tools to:
 1. List available criteria in this category
 2. Explain the types of requirements (environmental, social)
 3. Provide direct links to the criteria
 
-Start by searching for criteria related to "${args?.category || 'miljö'}".`,
+Start by searching for criteria related to "${args?.category || "miljö"}".`,
               },
             },
           ],
@@ -545,7 +573,7 @@ Start by searching for criteria related to "${args?.category || 'miljö'}".`,
 }
 
 // ============================================================================
-// HTTP SERVER (for remote deployment)
+// HTTP SERVER (optional local HTTP transport)
 // ============================================================================
 
 interface JSONRPCRequest {
@@ -556,7 +584,7 @@ interface JSONRPCRequest {
 }
 
 interface JSONRPCResponse {
-  jsonrpc: '2.0';
+  jsonrpc: "2.0";
   id: string | number | null;
   result?: unknown;
   error?: {
@@ -569,8 +597,11 @@ interface JSONRPCResponse {
 /**
  * Create a JSON-RPC success response
  */
-function jsonRpcSuccess(id: string | number | null, result: unknown): JSONRPCResponse {
-  return { jsonrpc: '2.0', id, result };
+function jsonRpcSuccess(
+  id: string | number | null,
+  result: unknown,
+): JSONRPCResponse {
+  return { jsonrpc: "2.0", id, result };
 }
 
 /**
@@ -580,10 +611,10 @@ function jsonRpcError(
   id: string | number | null,
   code: number,
   message: string,
-  data?: unknown
+  data?: unknown,
 ): JSONRPCResponse {
   return {
-    jsonrpc: '2.0',
+    jsonrpc: "2.0",
     id,
     error: { code, message, ...(data !== undefined ? { data } : {}) },
   };
@@ -597,19 +628,19 @@ async function startHTTPServer() {
 
   // CORS middleware
   app.use((_req, res, next) => {
-    res.header('Access-Control-Allow-Origin', '*');
-    res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Content-Type, X-API-Key');
-    if (_req.method === 'OPTIONS') {
+    res.header("Access-Control-Allow-Origin", "*");
+    res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.header("Access-Control-Allow-Headers", "Content-Type, X-API-Key");
+    if (_req.method === "OPTIONS") {
       return res.sendStatus(200);
     }
     next();
   });
 
   // Health check endpoint
-  app.get('/health', (_req, res) => {
+  app.get("/health", (_req, res) => {
     res.json({
-      status: 'ok',
+      status: "ok",
       server: SERVER_NAME,
       version: SERVER_VERSION,
       timestamp: new Date().toISOString(),
@@ -617,92 +648,144 @@ async function startHTTPServer() {
   });
 
   // Info endpoint
-  app.get('/', (_req, res) => {
+  app.get("/", (_req, res) => {
     res.json({
       name: SERVER_NAME,
       version: SERVER_VERSION,
-      description: 'Swedish Public Procurement MCP - Upphandlingsmyndigheten APIs + TED EU Tenders (Swedish only)',
+      description:
+        "Swedish Public Procurement MCP - Upphandlingsmyndigheten APIs + TED EU Tenders (Swedish only)",
       endpoints: {
-        mcp: 'POST /mcp',
-        health: 'GET /health',
+        mcp: "POST /mcp",
+        health: "GET /health",
       },
       tools: TOOLS_SCHEMA.map((t) => t.name),
     });
   });
 
   // MCP endpoint - handles JSON-RPC requests
-  app.post('/mcp', async (req, res) => {
+  app.post("/mcp", async (req, res) => {
     const request = req.body as JSONRPCRequest;
     const requestId = request?.id ?? null;
 
     // Validate JSON-RPC request structure
-    if (!request || request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
-      return res.status(400).json(
-        jsonRpcError(requestId, -32600, 'Invalid Request: Missing jsonrpc or method')
-      );
+    if (
+      !request ||
+      request.jsonrpc !== "2.0" ||
+      typeof request.method !== "string"
+    ) {
+      return res
+        .status(400)
+        .json(
+          jsonRpcError(
+            requestId,
+            -32600,
+            "Invalid Request: Missing jsonrpc or method",
+          ),
+        );
     }
 
     try {
       let result: unknown;
 
       switch (request.method) {
-        case 'initialize':
+        case "initialize":
           result = {
-            protocolVersion: '2024-11-05',
+            protocolVersion: "2024-11-05",
             capabilities: { tools: {}, resources: {}, prompts: {} },
             serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
           };
           break;
 
-        case 'tools/list':
+        case "tools/list":
           result = { tools: TOOLS_SCHEMA };
           break;
 
-        case 'tools/call': {
-          const params = request.params as { name: string; arguments?: ToolArgs } | undefined;
+        case "tools/call": {
+          const params = request.params as
+            | { name: string; arguments?: ToolArgs }
+            | undefined;
           if (!params?.name) {
-            return res.json(jsonRpcError(requestId, -32602, 'Invalid params: missing tool name'));
+            return res.json(
+              jsonRpcError(
+                requestId,
+                -32602,
+                "Invalid params: missing tool name",
+              ),
+            );
           }
           result = await executeToolCall(params.name, params.arguments || {});
           break;
         }
 
-        case 'resources/list':
+        case "resources/list":
           result = {
             resources: [
-              { uri: 'uhm://overview', name: 'API Overview', mimeType: 'application/json' },
-              { uri: 'uhm://criteria/categories', name: 'Criteria Categories', mimeType: 'application/json' },
+              {
+                uri: "uhm://overview",
+                name: "API Overview",
+                mimeType: "application/json",
+              },
+              {
+                uri: "uhm://criteria/categories",
+                name: "Criteria Categories",
+                mimeType: "application/json",
+              },
             ],
           };
           break;
 
-        case 'resources/read': {
+        case "resources/read": {
           const params = request.params as { uri: string } | undefined;
           const uri = params?.uri;
           let content: unknown;
-          if (uri === 'uhm://overview') {
+          if (uri === "uhm://overview") {
             content = await getAPIOverview();
-          } else if (uri === 'uhm://criteria/categories') {
+          } else if (uri === "uhm://criteria/categories") {
             content = await getCriteriaCategories();
           } else {
-            return res.json(jsonRpcError(requestId, -32602, `Unknown resource: ${uri}`));
+            return res.json(
+              jsonRpcError(requestId, -32602, `Unknown resource: ${uri}`),
+            );
           }
-          result = { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(content, null, 2) }] };
+          result = {
+            contents: [
+              {
+                uri,
+                mimeType: "application/json",
+                text: JSON.stringify(content, null, 2),
+              },
+            ],
+          };
           break;
         }
 
-        case 'prompts/list':
+        case "prompts/list":
           result = {
             prompts: [
-              { name: 'explore_procurement', description: 'Explore Swedish public procurement' },
-              { name: 'find_lov_opportunities', description: 'Find LOV business opportunities' },
-              { name: 'sustainability_criteria', description: 'Find sustainability criteria' },
+              {
+                name: "explore_procurement",
+                description: "Explore Swedish public procurement",
+              },
+              {
+                name: "find_lov_opportunities",
+                description: "Find LOV business opportunities",
+              },
+              {
+                name: "sustainability_criteria",
+                description: "Find sustainability criteria",
+              },
             ],
           };
           break;
 
         default:
-          return res.json(jsonRpcError(requestId, -32601, `Method not found: ${request.method}`));
+          return res.json(
+            jsonRpcError(
+              requestId,
+              -32601,
+              `Method not found: ${request.method}`,
+            ),
+          );
       }
 
       res.json(jsonRpcSuccess(requestId, result));
@@ -722,7 +805,7 @@ async function startHTTPServer() {
       } else if (error instanceof Error) {
         message = error.message;
       } else {
-        message = 'An unexpected error occurred';
+        message = "An unexpected error occurred";
       }
 
       res.json(jsonRpcError(requestId, code, message, data));
@@ -744,21 +827,21 @@ async function startHTTPServer() {
 
   // Graceful shutdown
   const shutdown = () => {
-    console.log('\nShutting down gracefully...');
+    console.log("\nShutting down gracefully...");
     server.close(() => {
-      console.log('Server closed');
+      console.log("Server closed");
       process.exit(0);
     });
 
     // Force shutdown after 10s
     setTimeout(() => {
-      console.error('Forced shutdown');
+      console.error("Forced shutdown");
       process.exit(1);
     }, 10000);
   };
 
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 }
 
 // ============================================================================
@@ -779,14 +862,14 @@ async function startStdioServer() {
 async function main() {
   const args = process.argv.slice(2);
 
-  if (args.includes('--stdio') || args.includes('-s')) {
-    await startStdioServer();
-  } else {
+  if (args.includes("--http")) {
     await startHTTPServer();
+  } else {
+    await startStdioServer();
   }
 }
 
 main().catch((error) => {
-  console.error('Fatal error:', error);
+  console.error("Fatal error:", error);
   process.exit(1);
 });
